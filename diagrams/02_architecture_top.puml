@@ -1,0 +1,125 @@
+@startuml architecture_top
+!theme plain
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam componentBorderColor #5B6EF5
+skinparam componentBackgroundColor #F0F2FF
+skinparam nodeBorderColor #888888
+skinparam nodeBackgroundColor #F8F8F8
+skinparam databaseBorderColor #5B6EF5
+skinparam databaseBackgroundColor #EEF0FF
+skinparam arrowColor #444444
+skinparam arrowFontSize 10
+skinparam noteBackgroundColor #FFFBE0
+skinparam noteBorderColor #CCAA00
+skinparam folderBackgroundColor #F0FFF0
+skinparam folderBorderColor #88AA88
+skinparam actorBorderColor #5B6EF5
+
+title AI GigaSchool — Архитектура системы (верхний уровень)
+
+actor "Пользователь" as User
+
+cloud "Telegram Cloud" as TG {
+  component "Telegram API\n(long polling)" as TGAPI
+}
+
+cloud "LLM Providers" as LLMCloud {
+  component "OpenAI\ngpt-4o-mini\n(основной)" as OpenAI #E8FFE8
+  component "YandexGPT\n(fallback)" as Yandex #FFF0E8
+}
+
+cloud "Интернет" as Web
+
+frame "Docker Compose · ai-gigaschool-network" {
+
+  node "ai-gigaschool-bot\naiogram 3.x" as BotContainer {
+    component "TelegramBot\n(handlers, UX,\nInlineKeyboard)" as TGBot
+    component "LLMClient\n(aiohttp,\nasync context manager)" as LLMCli
+  }
+
+  node "ai-gigaschool-model\nFastAPI  :8000" as ModelContainer #EEF4FF {
+    component "REST API\n8 endpoints\n+ /metrics" as RESTAPI
+    component "Model\n(State Machine\nSingleton)" as ModelCore
+    component "LLMAdapter\n(Strategy Pattern)" as AdapterComp
+    component "LLMStructuredWrapper\n(Retry + JSON validate)" as WrapperComp
+    component "RAG Engine\n(FAISS vector search)" as RAGComp
+    component "WebSearch\n(Tavily client)" as WSComp
+    component "Repository\n(SQLAlchemy ORM)" as RepoComp
+    component "PDF Generator\n(ReportLab)" as PDFComp
+    component "Prometheus\nMetrics" as PrometheusComp
+  }
+
+  node "tavily-adapter\nFastAPI  :1000" as TavilyContainer {
+    component "SearXNG Adapter\n/search  /health" as SearxAdp
+  }
+
+  node "searxng  :8999" as SearxNG {
+    component "Search Engine\nGoogle / DuckDuckGo\n/ Brave" as SearchEng
+  }
+
+  database "SQLite\napp.sqlite3\n(volume ./data/db)" as DB {
+    collections "conversation_history" as CH
+    collections "user_metadata" as UM
+  }
+
+  folder "FAISS Index\nprofessions_vector_index/\n(read-only volume)" as FAISS
+
+  folder "Education Data\ndata/education/\n(read-only volume)" as EduData
+}
+
+note right of BotContainer
+  Не знает о деталях LLM.
+  Только HTTP к model-api.
+  Telegram user_id = user_id в API.
+end note
+
+note right of ModelContainer
+  Вся бизнес-логика здесь.
+  Model() — singleton при старте.
+  LLM_PROVIDER из .env без перекомпиляции.
+end note
+
+note bottom of DB
+  Персистентность между рестартами.
+  conversation_history — все сообщения.
+  user_metadata — append-only снимки состояния.
+end note
+
+note right of TavilyContainer
+  Прокси: принимает Tavily-API запросы,
+  отправляет в SearXNG.
+  Реальный ключ Tavily не нужен.
+end note
+
+' ── Внешние связи ────────────────────────────────
+User        --> TGAPI       : пишет сообщение
+TGAPI       --> TGBot       : update (polling)
+TGBot       --> LLMCli
+LLMCli      --> RESTAPI     : HTTP POST / GET
+
+' ── Внутри model-api ─────────────────────────────
+RESTAPI     --> ModelCore
+ModelCore   --> WrapperComp : WHO / ABOUT / TEST\n(structured JSON)
+ModelCore   --> AdapterComp : RECOMMENDATION / TALK\n/ tool calls
+WrapperComp --> AdapterComp : делегирует вызов LLM
+
+AdapterComp --> OpenAI      : если LLM_PROVIDER=openai
+AdapterComp --> Yandex      : если LLM_PROVIDER=yandex
+
+ModelCore   --> RAGComp     : go_rag()
+RAGComp     --> FAISS       : vector search (k=2..15)
+RAGComp     --> EduData     : education_detailed.json
+
+ModelCore   --> WSComp      : go_rag_roadmap()
+WSComp      --> SearxAdp    : HTTP POST /search
+SearxAdp    --> SearchEng   : перенаправляет запрос
+SearchEng   --> Web         : поиск курсов и вакансий
+
+ModelCore   --> RepoComp    : read / write
+RepoComp    --> DB
+
+ModelCore   --> PDFComp     : /get_pdf_report/
+
+@enduml

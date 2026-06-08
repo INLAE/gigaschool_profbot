@@ -1,0 +1,340 @@
+@startuml ai_module
+!theme plain
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName Arial
+skinparam defaultFontSize 11
+skinparam classBorderColor #5B6EF5
+skinparam classBackgroundColor #F0F2FF
+skinparam classHeaderBackgroundColor #5B6EF5
+skinparam classAttributeFontColor #222222
+skinparam abstractClassBorderColor #CC9900
+skinparam abstractClassBackgroundColor #FFF8E0
+skinparam enumBorderColor #338833
+skinparam enumBackgroundColor #E8FFE8
+skinparam arrowColor #444444
+skinparam arrowFontSize 10
+skinparam noteBorderColor #AAAAAA
+skinparam noteBackgroundColor #FFFFF0
+skinparam stereotypeCBorderColor #5B6EF5
+skinparam linetype ortho
+
+title AI GigaSchool — Архитектура AI-модуля (model/)
+
+' ══════════════════════════════════════════════
+'  STATE MACHINE
+' ══════════════════════════════════════════════
+
+enum UserState {
+  WHO = "who"
+  ABOUT = "about"
+  TEST = "test"
+  RECOMMENDATION = "recommendation"
+  TALK = "talk"
+}
+
+note right of UserState
+  Переходы (только вперёд):
+  WHO → ABOUT → TEST → RECOMMENDATION → TALK
+
+  Управляет сервер.
+  LLM предлагает через next_state.
+  Сервер принудительно переводит
+  при исчерпании MAX_TURNS
+  { WHO: 5, ABOUT: 8 }.
+end note
+
+' ══════════════════════════════════════════════
+'  FASTAPI LAYER
+' ══════════════════════════════════════════════
+
+class "main.py" as Main << FastAPI >> {
+  - Model : Model  <<singleton>>
+  ..POST..
+  /start_talk/
+  /get_profession_info/
+  /get_profession_roadmap/
+  /get_voice_of_profession/
+  /get_pdf_report/
+  /clean_history/
+  ..GET..
+  /get_dialog/?user_id
+  /get_dialogs/
+  /metrics
+}
+
+' ══════════════════════════════════════════════
+'  CORE MODEL
+' ══════════════════════════════════════════════
+
+class Model {
+  - llm_adapter      : LLMAdapter
+  - llm_wrapper      : LLMStructuredWrapper
+  - repo             : Repository
+  - conversation_history : Dict[uid, List[msg]]
+  - user_state           : Dict[uid, str]
+  - user_type            : Dict[uid, str]
+  - user_metadata        : Dict[uid, dict]
+  - test_variant         : str
+  - user_last_seen       : Dict[uid, datetime]
+  ==
+  + start_talk(user_input, user_id, params) : str
+  + go_rag(profession_name, user_id) : str
+  + go_rag_roadmap(profession_name, user_id) : str
+  + get_voice_of_profession(profession_name, user_id) : str
+  + clean_user_history(user_id)
+  ..Сессия..
+  ~ init_user_session(user_id)
+  ~ _persist_user(user_id)
+  ..Состояние..
+  ~ update_user_state_structured(response, user_id) : bool
+  ~ _build_progress(user_id, q, total) : dict
+  ~ _save_progress(user_id, q, total)
+  ..LLM вызовы..
+  ~ chat_loop(user_id, user_input) : str
+  ~ chat_loop_structured(user_id, user_input) : Tuple
+  ~ summarization(user_id) : str
+  ~ toll_run(message, tool_name) : dict
+  ~ extract_user_type(user_id) : str
+  ..История..
+  ~ add_human_message(content, user_id)
+  ~ add_ai_message(content, user_id)
+  ~ add_system_message(content, user_id)
+}
+
+note bottom of Model
+  PROF_CONTEXT_DICT: Dict
+  {profession_name: {description, is_context}}
+  In-memory кэш описаний профессий.
+  Повторный go_rag() не идёт в LLM.
+  Сбрасывается при рестарте контейнера.
+end note
+
+' ══════════════════════════════════════════════
+'  LLM ADAPTER HIERARCHY  (Strategy Pattern)
+' ══════════════════════════════════════════════
+
+abstract class LLMAdapter {
+  + {abstract} chat(messages) : Tuple[str, int]
+  + {abstract} chat_sync(messages) : Tuple[str, int]
+  + {abstract} tool_call(message, tools,\n  temperature, max_tokens) : Tuple[dict, int]
+}
+
+class YandexAdapter {
+  - folder_id : str
+  - api_key   : str
+  - model     : YCloudML
+  ==
+  + chat(messages) : Tuple[str, int]
+  + chat_sync(messages) : Tuple[str, int]
+  + tool_call(...) : Tuple[dict, int]
+  ..
+  REST → llm.api.cloud.yandex.net
+  Нативный Yandex Cloud ML SDK
+}
+
+class LangchainAdapter {
+  - provider    : str
+  - model_name  : str
+  - _chat_model : BaseChatModel
+  ==
+  + chat(messages) : Tuple[str, int]
+  + chat_sync(messages) : Tuple[str, int]
+  + chat_sync_json(messages) : Tuple[str, int]
+  + tool_call(...) : Tuple[dict, int]
+  - _convert_messages(messages) : List
+  - _init_model()
+  ..
+  OpenAI / Anthropic / Google
+  via LangChain
+  chat_sync_json — native JSON mode
+}
+
+class "create_llm_adapter()" as Factory << Factory >> {
+  + create_llm_adapter(provider, **kwargs) : LLMAdapter
+  ..
+  "yandex"   → YandexAdapter
+  "openai"   → LangchainAdapter
+  "anthropic"→ LangchainAdapter
+  "google"   → LangchainAdapter
+}
+
+' ══════════════════════════════════════════════
+'  STRUCTURED WRAPPER  (Decorator Pattern)
+' ══════════════════════════════════════════════
+
+class LLMStructuredWrapper {
+  - adapter       : LLMAdapter
+  - max_retries   : int
+  - _has_json_mode : bool
+  ==
+  + chat_structured(messages) : Tuple[LLMStructuredResponse, int]
+  + chat_structured_sync(messages) : Tuple[LLMStructuredResponse, int]
+  + {static} inject_format_instruction(prompt) : str
+  - {static} _parse(raw) : LLMStructuredResponse
+  - {static} _extract_json_str(text) : str
+}
+
+note right of LLMStructuredWrapper
+  Retry loop (max 3 попытки):
+  1. Вызов адаптера
+  2. _extract_json_str() → json.loads()
+  3. LLMStructuredResponse.model_validate()
+  4. При ошибке: добавляет _RETRY_REMINDER
+     в историю и повторяет
+  5. После max_retries: безопасный fallback
+
+  OpenAI  → chat_sync_json() (API-гарантия JSON)
+  Остальные → prompt engineering (суффикс)
+
+  Запускает sync в run_in_executor()
+  чтобы не блокировать aiogram event loop.
+end note
+
+' ══════════════════════════════════════════════
+'  PYDANTIC SCHEMAS
+' ══════════════════════════════════════════════
+
+class LLMStructuredResponse << Pydantic >> {
+  + message    : str
+  + next_state : Optional[Literal]
+  + progress   : Optional[ProgressInfo]
+  + data       : Dict[str, Any]
+  ..
+  next_state values:
+  null | "ABOUT" | "TEST"
+  "RECOMMENDATION" | "TALK"
+}
+
+class ProgressInfo << Pydantic >> {
+  + stage           : int
+  + stage_name      : str
+  + question        : int
+  + total_questions : int
+}
+
+class LLMResponse << Pydantic >> {
+  + msg        : str
+  + professions : Optional[Dict]
+  + test_info   : Optional[Dict]
+  + progress    : Optional[dict]
+}
+
+' ══════════════════════════════════════════════
+'  WEB SEARCH
+' ══════════════════════════════════════════════
+
+class WebSearch {
+  - client       : TavilyClient
+  - api_base_url : str
+  ==
+  + search(query, max_results) : List[dict]
+  + search_links(query, max_results) : List[dict]
+  + create_course_info(query, max_results) : str
+  + check_health()
+  ..
+  search_links → [{title, url}]
+  для блока ссылок в роудмапе
+
+  create_course_info → текст с контентом
+  для LLM-контекста роудмапа
+}
+
+' ══════════════════════════════════════════════
+'  REPOSITORY  (Repository Pattern)
+' ══════════════════════════════════════════════
+
+class Repository {
+  - _engine  : Engine
+  - _Session : sessionmaker
+  ==
+  + create_schema()
+  ..Диалог..
+  + add_conversation_history(...) : int
+  + get_conversation_history(uid) : List[dict]
+  + get_conversation_history_detailed(uid) : List[dict]
+  + list_users() : List[dict]
+  + clean_conversation_history(uid) : int
+  ..Метаданные..
+  + save_metadata(uid, metadata) : int
+  + get_metadata(uid) : dict
+  + clean_metadata(uid) : int
+}
+
+class ConversationHistory << ORM Entity >> {
+  + id           : int   <<PK>>
+  + user_id      : str   <<INDEX>>
+  + message_txt  : str
+  + message_from : str
+  + user_state   : str
+  + created_at   : datetime
+}
+
+class UserMetadata << ORM Entity >> {
+  + id            : int   <<PK>>
+  + user_id       : str   <<INDEX>>
+  + metadata_json : str
+  + created_at    : datetime
+}
+
+note right of UserMetadata
+  append-only: новая строка
+  при каждом _persist_user().
+
+  Чтение: SELECT ... ORDER BY
+  created_at DESC LIMIT 1
+
+  Snapshot:
+  { user_state, user_type,
+    user_metadata: {
+      who_user, about_user,
+      test_user, ai_recommendation_json,
+      _turn_count, _last_progress
+    }
+  }
+end note
+
+' ══════════════════════════════════════════════
+'  PDF GENERATOR
+' ══════════════════════════════════════════════
+
+class "pdf_report.py" as PDFGen {
+  + build_pdf_report(user_metadata, ai_rec_json) : bytes
+  ..
+  _WatermarkCanvas
+    showPage() — хук на каждую страницу
+    _draw_watermark() — диагональный текст
+  _register_fonts()
+    DejaVu TTF (кириллица)
+    fallback → Helvetica
+  SimpleDocTemplate(BytesIO)
+    Story: Title, Profile, Test,
+    Professions, Footer
+}
+
+' ══════════════════════════════════════════════
+'  RELATIONS
+' ══════════════════════════════════════════════
+
+LLMAdapter      <|--    YandexAdapter
+LLMAdapter      <|--    LangchainAdapter
+Factory         ..>     LLMAdapter         : <<creates>>
+
+LLMStructuredWrapper "1" *--  "1" LLMAdapter    : delegates
+LLMStructuredWrapper  ..>     LLMStructuredResponse : <<produces>>
+LLMStructuredResponse *--     ProgressInfo
+
+Model "1" *-right- "1" LLMAdapter            : uses
+Model "1" *-down-  "1" LLMStructuredWrapper  : uses (WHO/ABOUT/TEST)
+Model "1" *-down-  "1" Repository            : reads/writes
+Model "1" *-left-  "1" WebSearch             : uses
+Model       ..>         UserState            : reads/writes state
+Model       ..>         PDFGen               : calls
+
+Repository "1" o-- "*" ConversationHistory
+Repository "1" o-- "*" UserMetadata
+
+Main "1"   *--  "1" Model                    : <<singleton>>
+Main        ..>     LLMResponse              : returns
+Main        ..>     PDFGen                   : calls
+
+@enduml

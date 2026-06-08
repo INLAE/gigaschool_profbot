@@ -1,0 +1,47 @@
+# Секреты - никогда не пушить
+.env
+**/.env
+*.key
+*.pem
+secrets/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+.eggs/
+.venv/
+venv/
+env/
+
+# База данных
+*.sqlite3
+*.db
+app/db/
+data/db/
+
+# Логи
+logs/
+*.log
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# IDE
+.idea/
+.vscode/settings.json
+*.swp
+*.swo
+
+# Временные файлы
+*.tmp
+*.bak
+tmp/
+
+# Docker volumes (создаются автоматически)
+monitoring-stack/.DS_Store

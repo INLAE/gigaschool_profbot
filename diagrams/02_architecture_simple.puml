@@ -1,0 +1,55 @@
+@startuml architecture_simple
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam componentBorderColor #5B6EF5
+skinparam componentBackgroundColor #F0F2FF
+skinparam componentBorderThickness 2
+skinparam arrowColor #444444
+skinparam arrowThickness 2
+skinparam nodeBorderColor #888888
+skinparam nodeBackgroundColor #F8F8F8
+skinparam databaseBackgroundColor #EEF0FF
+skinparam databaseBorderColor #5B6EF5
+
+title <size:20>AI GigaSchool — Архитектура системы</size>
+
+actor "👤 Пользователь" as User
+
+cloud "Telegram" as TG
+
+node "🤖 Telegram Bot\n(aiogram 3.x)" as Bot #EEF0FF
+node "⚙️ Model API\n(FastAPI)" as API #E8FFE8
+
+node "🔍 Tavily Adapter\n+ SearXNG" as Search #FFF8E0
+
+cloud "🧠 LLM\n(OpenAI / YandexGPT)" as LLM #FFE8FF
+
+database "💾 SQLite\nДиалоги + Состояния" as DB
+
+folder "📚 FAISS Index\nПрофессии" as FAISS
+
+User  --> TG    : пишет
+TG    --> Bot   : update
+Bot   --> API   : HTTP
+API   --> LLM   : запросы к модели
+API   --> Search : курсы + вакансии
+API   --> DB    : сохраняет диалог
+API   --> FAISS : RAG поиск профессий
+
+note right of API
+  Вся бизнес-логика:
+  • Машина состояний (5 этапов)
+  • Retry + JSON-валидация
+  • Генерация PDF
+  • Prometheus метрики
+end note
+
+note right of LLM
+  Переключение провайдера
+  только через LLM_PROVIDER=...
+  в .env, без изменения кода
+end note
+
+@enduml

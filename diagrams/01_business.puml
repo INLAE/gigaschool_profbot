@@ -1,0 +1,123 @@
+@startuml business
+!theme plain
+skinparam backgroundColor #FAFAFA
+skinparam activityBorderColor #5B6EF5
+skinparam activityBackgroundColor #EEF0FF
+skinparam activityDiamondBackgroundColor #FFF9E0
+skinparam arrowColor #5B6EF5
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+
+title AI GigaSchool — Бизнес-процесс профориентации
+
+|#E8ECFF|Пользователь|
+|#E8FFE8|Бот / Система|
+
+|Пользователь|
+start
+:/start в Telegram;
+
+|Бот / Система|
+:Показывает приветствие\nи объясняет 5 этапов;
+:Инициализирует сессию\nили восстанавливает из SQLite;
+
+|#FFE8E8|ЭТАП 1 · WHO — Знакомство (до 5 ходов)|
+:Инжектирует JSON-инструкцию\nв системный промпт;
+repeat
+  :Задаёт вопрос по одному:\nИмя > Возраст > Статус > Место учёбы/работы;
+  |Пользователь|
+  :Отвечает свободным текстом;
+  |ЭТАП 1 · WHO — Знакомство (до 5 ходов)|
+  :Счётчик ходов + 1;
+  :LLM возвращает LLMStructuredResponse\n(message + next_state + data);
+  if (next_state == ABOUT\nили ходов >= 5?) then (да)
+    :Принудительный переход\nесли лимит исчерпан;
+  else (нет)
+  endif
+repeat while (переход не произошёл?) is (нет)
+->перешли;
+:summarization() — who_user\n(LLM сжимает весь диалог);
+:Определяет user_type:\nschool / student / worker;
+:Очищает conversation_history;
+:_persist_user() — SQLite;
+
+|#FFF3CC|ЭТАП 2 · ABOUT — О себе (до 8 ходов)|
+:Выбирает промпт по user_type:\nabout_school / about_student\n/ about_worker;
+:Подставляет who_user в промпт;
+repeat
+  :Задаёт вопрос об интересах,\nхобби, целях, болях;
+  :Каждые 3 вопроса — напоминание\nзачем знакомимся;
+  |Пользователь|
+  :Отвечает;
+  |ЭТАП 2 · ABOUT — О себе (до 8 ходов)|
+  :Служебная подсказка LLM:\n"ход N из 8, осталось X вопросов";
+repeat while (next_state != TEST\nили ходов >= 8?) is (нет)
+->перешли;
+:summarization() — about_user;
+:Очищает историю; _persist_user();
+
+|#FFE8FF|ЭТАП 3 · TEST — Диагностика|
+:LLM выбирает один тест по профилю:\nMBTI / Холланд / Шейн / Климов / PCM;
+
+if (test_variant?) then (v2 — кнопки)
+  :Показывает вопросы теста\nчерез ReplyKeyboard;
+  |Пользователь|
+  :Выбирает ответ кнопкой\nна каждый из ~15 вопросов;
+  |ЭТАП 3 · TEST — Диагностика|
+  :LLM анализирует все ответы\nодним запросом — test_user;
+else (v1 — живой диалог)
+  :LLM ведёт тест как\nживой консультант;
+  |Пользователь|
+  :Отвечает свободно;
+  |ЭТАП 3 · TEST — Диагностика|
+  :LLM решает когда\nинформации достаточно;
+endif
+:Очищает историю; _persist_user();
+
+|#E8FFE8|ЭТАП 4 · RECOMMENDATION — Профессии|
+:LLM анализирует\nwho_user + about_user + test_user;
+:Рекомендует 5 профессий\nс обоснованием под конкретный профиль;
+:Tool call: make_json_tool\n— {profession_name: description};
+:Переходит в состояние TALK;
+|Пользователь|
+:Видит текст + 5 кнопок профессий\n+ кнопку "Скачать PDF";
+
+|#E0F8FF|ЭТАП 5 · TALK — Диалог + Навигация|
+fork
+  :Нажимает "Подробнее";
+  |Бот / Система|
+  :FAISS RAG поиск профессии;
+  :Проверка релевантности\n(is_docs_about_profession_tool);
+  :LLM: описание профессии\nhard skills, soft skills, карьерный трек;
+fork again
+  :Нажимает "Роудмап";
+  |Бот / Система|
+  :LLM формирует поисковой запрос;
+  :Tavily: актуальные курсы из сети;
+  :Если пусто — RAG fallback;
+  :LLM составляет план по шагам;
+  :asyncio.gather:\nссылки на курсы || ссылки на вакансии;
+  :Программно добавляет блоки\nКурсы + Вакансии с URL;
+fork again
+  :Нажимает "Голос профессии";
+  |Бот / Система|
+  :LLM: монолог от первого лица\nо рабочем дне специалиста\n150-200 слов;
+fork again
+  :Нажимает "Скачать PDF";
+  |Бот / Система|
+  :ReportLab генерирует PDF:\nпрофиль + тест + профессии;
+  :Водяной знак GigaSchool\nна каждой странице;
+  :Отправляет как документ;
+fork again
+  :Пишет вопрос в чате;
+  |Бот / Система|
+  :LLM отвечает в контексте\nрекомендованных профессий;
+  if (новая профессия в ответе?) then (да)
+    :is_recommendation_tool\n— обновляет рекомендации;
+  endif
+end fork
+
+|Пользователь|
+stop
+
+@enduml

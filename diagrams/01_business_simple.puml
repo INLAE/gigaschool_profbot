@@ -1,0 +1,45 @@
+@startuml business_simple
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam arrowColor #5B6EF5
+skinparam arrowThickness 2
+skinparam rectangleBorderColor #5B6EF5
+skinparam rectangleBorderThickness 2
+skinparam rectangleFontSize 15
+skinparam noteBorderColor #CCCCCC
+skinparam noteBackgroundColor #FAFAFA
+
+title <size:20>AI GigaSchool — Путь пользователя</size>
+
+rectangle " 1  КТО ТЫ?\n\nИмя, возраст, статус:\nшкольник / студент / работающий\n\nдо 5 вопросов " as WHO #EEF0FF
+rectangle " 2  О СЕБЕ\n\nИнтересы, хобби, цели,\nболи и мечты\n\nдо 8 вопросов " as ABOUT #E8F4FF
+rectangle " 3  ТЕСТ\n\nMBTI / Холланд / Шейн\n/ Климов / PCM\n\nвыбирается под профиль " as TEST #FFF3CC
+rectangle " 4  ПРОФЕССИИ\n\n5 персональных рекомендаций\nс обоснованием под тебя\n\nне шаблонные — твои " as REC #E8FFE8
+rectangle " 5  РОУДМАП\n\nПлан обучения + курсы\n+ вакансии с живыми ссылками\n+ PDF-отчёт " as TALK #F0E8FF
+
+WHO   --> ABOUT : summarization
+ABOUT --> TEST  : summarization
+TEST  --> REC   : анализ профиля
+REC   --> TALK  : 5 профессий
+
+note bottom of WHO
+  LLM задаёт вопросы по одному.
+  Если лимит исчерпан — сервер
+  переводит принудительно.
+end note
+
+note bottom of REC
+  LLM анализирует
+  who + about + test
+  одним запросом
+end note
+
+note bottom of TALK
+  Голос профессии
+  RAG + роудмап
+  Tavily поиск
+end note
+
+@enduml

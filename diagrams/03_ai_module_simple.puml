@@ -1,0 +1,110 @@
+@startuml ai_module_simple
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam classBorderColor #5B6EF5
+skinparam classBorderThickness 2
+skinparam classBackgroundColor #F0F2FF
+skinparam classHeaderBackgroundColor #5B6EF5
+skinparam classAttributeFontColor #000000
+skinparam abstractClassBorderColor #CC9900
+skinparam abstractClassBackgroundColor #FFF8E0
+skinparam arrowColor #444444
+skinparam arrowThickness 2
+skinparam linetype ortho
+
+title <size:20>AI GigaSchool — AI-модуль (model/)</size>
+
+' ── Ядро ──────────────────────────────────────────────
+class Model << Singleton >> {
+  Машина состояний диалога
+  --
+  start_talk()
+  go_rag()
+  go_rag_roadmap()
+  get_voice_of_profession()
+}
+
+' ── LLM слой ──────────────────────────────────────────
+abstract class LLMAdapter {
+  Единый интерфейс к LLM
+  --
+  chat_sync()
+  tool_call()
+}
+
+class YandexAdapter {
+  YandexGPT
+  нативный SDK
+}
+
+class LangchainAdapter {
+  OpenAI / Anthropic / Google
+  + JSON mode для OpenAI
+}
+
+class LLMStructuredWrapper {
+  Retry + JSON валидация
+  --
+  chat_structured()
+  до 3 попыток на ответ
+}
+
+' ── Данные ────────────────────────────────────────────
+class Repository {
+  SQLAlchemy + SQLite
+  --
+  Диалоги пользователей
+  Снимки состояния сессии
+}
+
+class WebSearch {
+  Tavily → SearXNG
+  --
+  Курсы + Вакансии
+  живые ссылки из сети
+}
+
+class "PDF Report" as PDF {
+  ReportLab
+  --
+  Водяной знак GigaSchool
+  Профиль + профессии
+}
+
+' ── Связи ─────────────────────────────────────────────
+LLMAdapter      <|-- YandexAdapter
+LLMAdapter      <|-- LangchainAdapter
+
+LLMStructuredWrapper --> LLMAdapter : делегирует
+
+Model --> LLMStructuredWrapper : WHO / ABOUT / TEST
+Model --> LLMAdapter           : TALK / tool calls
+Model --> Repository           : читает / пишет
+Model --> WebSearch            : курсы + вакансии
+Model --> PDF                  : генерация отчёта
+
+note right of LLMStructuredWrapper
+  LLM не всегда отвечает
+  валидным JSON →
+  wrapper повторяет запрос
+  с напоминанием формата
+end note
+
+note right of Model
+  5 состояний:
+  WHO → ABOUT → TEST
+  → RECOMMENDATION → TALK
+
+  Переводит сервер, не LLM.
+  Кэш профессий в памяти.
+end note
+
+note bottom of Repository
+  append-only snapshots —
+  история изменений
+  состояния бесплатно
+end note
+
+@enduml
